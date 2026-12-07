@@ -1,0 +1,177 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root,
+  html[data-theme="light"] {
+    --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+    --bg-canvas: #F4F6FA;
+    --bg-surface: #FFFFFF;
+    --bg-surface-alt: #F8FAFC;
+    --bg-muted: #F1F5F9;
+    --bg-topbar: rgba(255, 255, 255, 0.92);
+    --bg-hero: #0F172A;
+    --bg-hero-chip: rgba(30, 41, 59, 0.85);
+    --bg-studio: #0F172A;
+
+    --border-subtle: #E2E8F0;
+    --border-soft: #F1F5F9;
+    --border-hero: #334155;
+
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #64748B;
+    --text-hero: #FFFFFF;
+    --text-hero-muted: #CBD5E1;
+
+    --accent: #2563EB;
+    --accent-hover: #1D4ED8;
+    --accent-soft: #EFF6FF;
+    --accent-border: #BFDBFE;
+    --accent-text: #1D4ED8;
+    --accent-ring: #38BDF8;
+    --cta-dark: #0F172A;
+    --cta-dark-hover: #1E293B;
+    --cta-dark-text: #FFFFFF;
+  }
+
+  html[data-theme="dark"] {
+    --bg-canvas: #090E1A;
+    --bg-surface: #11192C;
+    --bg-surface-alt: #162036;
+    --bg-muted: #1E293B;
+    --bg-topbar: rgba(17, 25, 44, 0.92);
+    --bg-hero: #131E36;
+    --bg-hero-chip: rgba(30, 41, 59, 0.92);
+    --bg-studio: #070B14;
+
+    --border-subtle: #1E293B;
+    --border-soft: #1B253A;
+    --border-hero: #334155;
+
+    --text-primary: #F1F5F9;
+    --text-secondary: #CBD5E1;
+    --text-muted: #94A3B8;
+    --text-hero: #F8FAFC;
+    --text-hero-muted: #CBD5E1;
+
+    --accent: #3B82F6;
+    --accent-hover: #2563EB;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --accent-border: rgba(96, 165, 250, 0.35);
+    --accent-text: #60A5FA;
+    --accent-ring: #38BDF8;
+    --cta-dark: #3B82F6;
+    --cta-dark-hover: #2563EB;
+    --cta-dark-text: #FFFFFF;
+  }
+
+  html[data-theme="warm"] {
+    --bg-canvas: #F7F4EE;
+    --bg-surface: #FFFFFF;
+    --bg-surface-alt: #FAF8F4;
+    --bg-muted: #EFEBE2;
+    --bg-topbar: rgba(255, 255, 255, 0.92);
+    --bg-hero: #132A24;
+    --bg-hero-chip: rgba(25, 55, 47, 0.88);
+    --bg-studio: #132A24;
+
+    --border-subtle: #E5E0D5;
+    --border-soft: #F1EDE4;
+    --border-hero: #264B41;
+
+    --text-primary: #1C1917;
+    --text-secondary: #57534E;
+    --text-muted: #78716C;
+    --text-hero: #FFFFFF;
+    --text-hero-muted: #D6E4DF;
+
+    --accent: #0F766E;
+    --accent-hover: #115E59;
+    --accent-soft: #F0FDFA;
+    --accent-border: #99F6E4;
+    --accent-text: #0F766E;
+    --accent-ring: #2DD4BF;
+    --cta-dark: #132A24;
+    --cta-dark-hover: #1C3D35;
+    --cta-dark-text: #FFFFFF;
+  }
+
+  html[data-theme="indigo"] {
+    --bg-canvas: #F2F3FA;
+    --bg-surface: #FFFFFF;
+    --bg-surface-alt: #F7F8FD;
+    --bg-muted: #E8EAF6;
+    --bg-topbar: rgba(255, 255, 255, 0.92);
+    --bg-hero: #1E1B4B;
+    --bg-hero-chip: rgba(49, 46, 129, 0.72);
+    --bg-studio: #1E1B4B;
+
+    --border-subtle: #DFE2F0;
+    --border-soft: #EEF0F9;
+    --border-hero: #3730A3;
+
+    --text-primary: #111827;
+    --text-secondary: #4B5563;
+    --text-muted: #6B7280;
+    --text-hero: #FFFFFF;
+    --text-hero-muted: #C7D2FE;
+
+    --accent: #4F46E5;
+    --accent-hover: #4338CA;
+    --accent-soft: #EEF2FF;
+    --accent-border: #C7D2FE;
+    --accent-text: #4338CA;
+    --accent-ring: #818CF8;
+    --cta-dark: #1E1B4B;
+    --cta-dark-hover: #312E81;
+    --cta-dark-text: #FFFFFF;
+  }
+
+  html, body {
+    overflow-x: hidden;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono, code, pre {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
