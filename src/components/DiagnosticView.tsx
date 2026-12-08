@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowRight,
   CheckCircle2,
   Loader2,
@@ -179,26 +180,49 @@ export function DiagnosticView({
     }
 
     try {
-      const resp = await fetch("/api/diagnostic/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          b1Score,
-          b1Total,
-          b2Score,
-          b2Total,
-          c1Score,
-          c1Total,
-          listeningScore,
-          listeningTotal,
-          examPainPoint,
-          targetRequirement,
-          practiceFrequency,
-          missedTopics,
-        }),
+      const payload = JSON.stringify({
+        b1Score,
+        b1Total,
+        b2Score,
+        b2Total,
+        c1Score,
+        c1Total,
+        listeningScore,
+        listeningTotal,
+        examPainPoint,
+        targetRequirement,
+        practiceFrequency,
+        missedTopics,
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || "Erreur lors de l'analyse.");
+
+      const runAnalyze = async () => {
+        const resp = await fetch("/api/diagnostic/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+        });
+        let data: Partial<DiagnosticResult> & { error?: string } = {};
+        try {
+          data = (await resp.json()) as Partial<DiagnosticResult> & { error?: string };
+        } catch {
+          // non-JSON response fallback
+        }
+        return { resp, data };
+      };
+
+      let { resp, data } = await runAnalyze();
+      if (!resp.ok && (resp.status === 503 || resp.status === 502)) {
+        await new Promise((resolve) => setTimeout(resolve, 1400));
+        ({ resp, data } = await runAnalyze());
+      }
+
+      if (!resp.ok) {
+        const msg =
+          typeof data.error === "string" && data.error.trim()
+            ? data.error
+            : "Le service d'analyse est momentanément très sollicité. Cliquez à nouveau pour relancer sans perdre vos réponses.";
+        throw new Error(msg);
+      }
 
       const tier: CefrLevel =
         data.recommendedTrainingTier === "B1" ||
@@ -208,15 +232,15 @@ export function DiagnosticView({
           : "B2";
 
       const fullResult: DiagnosticResult = {
-        cefrLevel: data.cefrLevel,
+        cefrLevel: data.cefrLevel ?? "B2",
         recommendedTrainingTier: tier,
-        toeicEstimate: data.toeicEstimate,
-        linguaskillEstimate: data.linguaskillEstimate,
-        recommendedExam: data.recommendedExam,
-        verdictHeadlineFr: data.verdictHeadlineFr,
-        whyRecommendedFr: data.whyRecommendedFr,
-        toeicFitFr: data.toeicFitFr,
-        linguaskillFitFr: data.linguaskillFitFr,
+        toeicEstimate: data.toeicEstimate ?? "720 – 810 / 990",
+        linguaskillEstimate: data.linguaskillEstimate ?? "160 – 169 (B2)",
+        recommendedExam: data.recommendedExam ?? "TOEIC Listening & Reading",
+        verdictHeadlineFr: data.verdictHeadlineFr ?? "",
+        whyRecommendedFr: data.whyRecommendedFr ?? "",
+        toeicFitFr: data.toeicFitFr ?? "",
+        linguaskillFitFr: data.linguaskillFitFr ?? "",
         actionPlanFr: Array.isArray(data.actionPlanFr) ? data.actionPlanFr : [],
         completedAt: Date.now(),
         breakdown: {
@@ -619,9 +643,10 @@ export function DiagnosticView({
               </div>
 
               {analyzeError && (
-                <p className="text-xs text-red-700 dark:text-red-200 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl p-3">
-                  {analyzeError}
-                </p>
+                <div className="flex items-start gap-2.5 text-xs text-red-700 dark:text-red-200 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl p-3.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">{analyzeError}</p>
+                </div>
               )}
 
               <div className="pt-4 border-t border-[var(--border-soft)] flex flex-wrap items-center justify-between gap-3">
@@ -643,6 +668,11 @@ export function DiagnosticView({
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Calcul du niveau et recommandation...</span>
+                    </>
+                  ) : analyzeError ? (
+                    <>
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Réessayer l&apos;analyse</span>
                     </>
                   ) : (
                     <>

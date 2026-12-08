@@ -38,24 +38,140 @@ const ttsAi = new GoogleGenAI({
   },
 });
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isTransientApiError(err: unknown): boolean {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const upper = rawMessage.toUpperCase();
+  return (
+    upper.includes("503") ||
+    upper.includes("UNAVAILABLE") ||
+    upper.includes("HIGH DEMAND") ||
+    upper.includes("OVERLOADED") ||
+    upper.includes("500") ||
+    upper.includes("502") ||
+    upper.includes("504") ||
+    upper.includes("DEADLINE_EXCEEDED") ||
+    upper.includes("ECONNRESET") ||
+    upper.includes("ETIMEDOUT") ||
+    upper.includes("FETCH FAILED")
+  );
+}
+
+async function withRetry<T>(
+  operation: () => Promise<T>,
+  maxAttempts = 3,
+  baseDelayMs = 650
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (attempt === maxAttempts || !isTransientApiError(err)) {
+        throw err;
+      }
+      const jitter = Math.floor(Math.random() * 200);
+      await sleep(baseDelayMs * Math.pow(2, attempt - 1) + jitter);
+    }
+  }
+  throw lastError;
+}
+
+async function generateWithFallback(params: {
+  contents: unknown;
+  config?: Record<string, unknown>;
+}) {
+  try {
+    return await withRetry(
+      () =>
+        ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: params.contents as never,
+          config: params.config as never,
+        }),
+      3,
+      600
+    );
+  } catch (primaryErr) {
+    if (!isTransientApiError(primaryErr)) {
+      throw primaryErr;
+    }
+    console.warn("Primary model unavailable, retrying with gemini-3.1-flash-lite...");
+    const fallbackConfig = params.config ? { ...params.config } : undefined;
+    if (fallbackConfig && "thinkingConfig" in fallbackConfig) {
+      delete fallbackConfig.thinkingConfig;
+    }
+    return await withRetry(
+      () =>
+        ai.models.generateContent({
+          model: "gemini-3.1-flash-lite",
+          contents: params.contents as never,
+          config: fallbackConfig as never,
+        }),
+      2,
+      700
+    );
+  }
+}
+
 function formatApiError(err: unknown): { status: number; message: string } {
   const rawMessage = err instanceof Error ? err.message : String(err);
+  const upper = rawMessage.toUpperCase();
+
   if (rawMessage.includes("GEMINI_API_KEY is missing")) {
     return {
       status: 500,
       message: "Clé API Gemini non configurée dans les secrets de l'environnement.",
     };
   }
-  if (rawMessage.includes("403") || rawMessage.includes("PERMISSION_DENIED") || rawMessage.includes("API_KEY_INVALID")) {
+  if (
+    upper.includes("403") ||
+    upper.includes("PERMISSION_DENIED") ||
+    upper.includes("API_KEY_INVALID") ||
+    upper.includes("API KEY NOT VALID")
+  ) {
     return {
       status: 403,
       message: "Clé API Gemini invalide ou refusée. Vérifiez la clé dans Settings > Secrets.",
     };
   }
-  if (rawMessage.includes("429") || rawMessage.includes("RESOURCE_EXHAUSTED")) {
+  if (upper.includes("429") || upper.includes("RESOURCE_EXHAUSTED")) {
     return {
       status: 429,
       message: "Quota Gemini temporairement atteint. Patientez quelques instants avant de réessayer.",
+    };
+  }
+  if (
+    upper.includes("503") ||
+    upper.includes("UNAVAILABLE") ||
+    upper.includes("HIGH DEMAND") ||
+    upper.includes("OVERLOADED")
+  ) {
+    return {
+      status: 503,
+      message:
+        "Le service d'analyse est momentanément très sollicité. Patientez 2 à 3 secondes puis réessayez — vos réponses restent enregistrées.",
+    };
+  }
+  if (isTransientApiError(err)) {
+    return {
+      status: 503,
+      message:
+        "La connexion au service d'analyse est temporairement instable. Veuillez réessayer dans un instant.",
+    };
+  }
+  if (err instanceof SyntaxError) {
+    return {
+      status: 502,
+      message: "Réponse incomplète reçue lors de l'analyse. Veuillez relancer la tentative.",
+    };
+  }
+  if (rawMessage.trim().startsWith("{")) {
+    return {
+      status: 500,
+      message: "Une erreur temporaire est survenue lors de la requête. Veuillez réessayer.",
     };
   }
   return {
@@ -191,8 +307,7 @@ Requirements for the dialogue:
    - "grammarRuleFr": concise formal grammar or lexical rule in French (e.g., modal nuance, tense shift, connector rule, or phrasal verb structure).
 6. Provide 2-3 accent & vocabulary notes IN FRENCH highlighting specific pronunciation traps or expressions used in the dialogue.`;
 
-    const scriptResp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const scriptResp = await generateWithFallback({
       contents: scriptPrompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -265,36 +380,38 @@ Requirements for the dialogue:
       };
     });
 
-    const ttsResp = await ttsAi.models.generateContent({
-      model: "gemini-3.8-flash-tts",
-      contents: [
-        {
-          role: "user",
-          parts: ttsParts,
-        },
-      ],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          multiSpeakerVoiceConfig: {
-            speakerVoiceConfigs: [
-              {
-                speaker: profile.speaker1Name,
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: profile.speaker1Voice },
+    const ttsResp = await withRetry(() =>
+      ttsAi.models.generateContent({
+        model: "gemini-3.8-flash-tts",
+        contents: [
+          {
+            role: "user",
+            parts: ttsParts,
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            multiSpeakerVoiceConfig: {
+              speakerVoiceConfigs: [
+                {
+                  speaker: profile.speaker1Name,
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: profile.speaker1Voice },
+                  },
                 },
-              },
-              {
-                speaker: profile.speaker2Name,
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: profile.speaker2Voice },
+                {
+                  speaker: profile.speaker2Name,
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: profile.speaker2Voice },
+                  },
                 },
-              },
-            ],
+              ],
+            },
           },
         },
-      },
-    });
+      })
+    );
 
     const audioBase64 = ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!audioBase64) {
@@ -354,30 +471,32 @@ app.post("/api/tts/speak", async (req, res) => {
     };
     const chosen = styleMap[accent] ?? styleMap.us;
 
-    const ttsResp = await ttsAi.models.generateContent({
-      model: "gemini-3.8-flash-lite-tts",
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text,
-              speechMetadata: {
-                style: chosen.style,
+    const ttsResp = await withRetry(() =>
+      ttsAi.models.generateContent({
+        model: "gemini-3.8-flash-lite-tts",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text,
+                speechMetadata: {
+                  style: chosen.style,
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: chosen.voice },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: chosen.voice },
           },
         },
-      },
-    });
+      })
+    );
 
     const audioBase64 = ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!audioBase64) {
@@ -406,22 +525,24 @@ app.post("/api/speaking/evaluate", async (req, res) => {
     if (audioBase64) {
       // Strip codec suffix like "audio/webm;codecs=opus" -> "audio/webm"
       const cleanMime = mimeTypeRaw.split(";")[0].trim() || "audio/webm";
-      const transcribeResp = await ai.models.generateContent({
-        model: "gemini-3.5-transcribe",
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: cleanMime,
-                data: audioBase64,
+      const transcribeResp = await withRetry(() =>
+        ai.models.generateContent({
+          model: "gemini-3.5-transcribe",
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: cleanMime,
+                  data: audioBase64,
+                },
               },
-            },
-            {
-              text: "Transcribe this English speech strictly verbatim. Keep grammar mistakes, false starts, or French-influenced phrasing intact without silently fixing them. Output only the spoken transcript.",
-            },
-          ],
-        },
-      });
+              {
+                text: "Transcribe this English speech strictly verbatim. Keep grammar mistakes, false starts, or French-influenced phrasing intact without silently fixing them. Output only the spoken transcript.",
+              },
+            ],
+          },
+        })
+      );
       transcript = (transcribeResp.text ?? "").trim();
     }
 
@@ -454,8 +575,7 @@ Evaluate strictly and constructively:
 4. Provide a natural, concise C1-level model rewrite of their response in English (keeping their core ideas) so they can listen and shadow it.
 5. Provide a realistic follow-up question in English to keep the conversation going if they want a second turn.`;
 
-    const evalResp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const evalResp = await generateWithFallback({
       contents: evalPrompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -539,8 +659,7 @@ Provide 4 options (A, B, C, D) and TWO French explanations per question:
 - "explanationFr": everyday French pointing simply to the clue/trap in the text (no grammar jargon).
 - "grammarRuleFr": concise formal linguistic/grammar nuance in French (e.g., modal obligation, conditional clause, phrasal verb, or lexical nuance in context).`;
 
-      const resp = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const resp = await generateWithFallback({
         contents: passagePrompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -592,8 +711,7 @@ Strict rules:
   1. "explanationFr": plain, everyday French with ZERO grammar jargon (no "groupe nominal", "subordonnée", "subjonctif", "gérondif", "indénombrable", "prétérit", "inversion sujet-auxiliaire"). Give the visual cue / everyday reflex + 1 short example ("À retenir : ...").
   2. "grammarRuleFr": exact formal grammatical rule in French using proper terminology (e.g., "Préposition + groupe nominal vs conjonction de subordination + proposition conjuguée", "Subjonctif mandatif après verbe de recommandation", "Inversion sujet-auxiliaire après adverbe négatif initial", "Nom indénombrable singulier", "Gérondif (-ing) après préposition").`;
 
-    const resp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const resp = await generateWithFallback({
       contents: clinicPrompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -642,8 +760,7 @@ app.post("/api/tutor/ask", async (req, res) => {
       return;
     }
 
-    const resp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const resp = await generateWithFallback({
       contents: `Contexte de l'exercice:\n${context}\n\nQuestion de l'étudiant ingénieur (niveau B2):\n${question}`,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -671,8 +788,7 @@ Include 2 comprehension questions:
 - Question 2 (CEFR B2-C1): implied constraint or subtle distractor (e.g., what the speaker implies or why option X won't happen).
 Provide 4 options each and brief French explanations.`;
 
-    const scriptResp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const scriptResp = await generateWithFallback({
       contents: prompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -727,27 +843,29 @@ Provide 4 options each and brief French explanations.`;
       };
     });
 
-    const ttsResp = await ttsAi.models.generateContent({
-      model: "gemini-3.8-flash-tts",
-      contents: [{ role: "user", parts: ttsParts }],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          multiSpeakerVoiceConfig: {
-            speakerVoiceConfigs: [
-              {
-                speaker: profile.speaker1Name,
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: profile.speaker1Voice } },
-              },
-              {
-                speaker: profile.speaker2Name,
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: profile.speaker2Voice } },
-              },
-            ],
+    const ttsResp = await withRetry(() =>
+      ttsAi.models.generateContent({
+        model: "gemini-3.8-flash-tts",
+        contents: [{ role: "user", parts: ttsParts }],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            multiSpeakerVoiceConfig: {
+              speakerVoiceConfigs: [
+                {
+                  speaker: profile.speaker1Name,
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: profile.speaker1Voice } },
+                },
+                {
+                  speaker: profile.speaker2Name,
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: profile.speaker2Voice } },
+                },
+              ],
+            },
           },
         },
-      },
-    });
+      })
+    );
 
     const audioBase64 = ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!audioBase64) throw new Error("Audio diagnostique indisponible.");
@@ -777,8 +895,7 @@ Each item has a sentence with ______, 4 plausible options, correctIndex, cefr ("
 - "explanationFr": intuitive everyday French reflex + short example (zero grammar jargon).
 - "grammarRuleFr": exact formal grammatical rule in French with standard terminology.`;
 
-    const resp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const resp = await generateWithFallback({
       contents: prompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -853,8 +970,7 @@ Critical domain knowledge to apply honestly and accurately:
 
 Output a clear, actionable assessment IN FRENCH.`;
 
-    const resp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const resp = await generateWithFallback({
       contents: analysisPrompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -922,8 +1038,7 @@ Requirements:
 - Practical French hint ("hintFr") mentioning 1-2 key English linking phrases or French false-friend warnings (without grammar jargon).
 - targetDurationSec: 45 or 60.`;
 
-    const resp = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const resp = await generateWithFallback({
       contents: prompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
