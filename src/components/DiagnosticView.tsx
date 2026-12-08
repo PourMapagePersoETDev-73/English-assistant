@@ -217,6 +217,11 @@ export function DiagnosticView({
       }
 
       if (!resp.ok) {
+        if (resp.status === 404) {
+          throw new Error(
+            "Service serveur introuvable (404). L'application doit être exécutée avec son serveur Node.js (ex. via le lien Publish d'AI Studio, et non en hébergement statique GitHub Pages)."
+          );
+        }
         const msg =
           typeof data.error === "string" && data.error.trim()
             ? data.error
